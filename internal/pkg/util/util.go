@@ -435,19 +435,123 @@ func CpioCreate(
 /*
 ******************************************************************************
 
+	compressAtomic compresses src into dst by running `compressor args... src`
+	with the compressed stream on stdout, captured to a unique temporary file
+	in dst's directory, which is renamed onto dst only after the compressor
+	has exited successfully.
+
+	Two properties here are load-bearing on a Warewulf controller, where the
+	same image can be built by more than one process at a time — the wwctl CLI
+	(`wwctl overlay build`) and warewulfd's on-demand rebuild, triggered
+	whenever a node's wwclient polls a stale overlay:
+
+	 1. Nothing is ever written to dst itself, so concurrent builders cannot
+	    collide on the output path. Writing to dst directly meant the second
+	    builder found the file already present; gzip then asks whether to
+	    overwrite, and with stdin closed (as under systemd or a CI runner)
+	    it declines and exits 2, failing the whole overlay build.
+	 2. The rename is atomic, so warewulfd can never serve a partially written
+	    image to a node that happens to PXE boot mid-rebuild. Readers see
+	    either the previous complete image or the new one, never a splice.
+
+	Using --stdout also means the source file is never touched, so no --keep
+	flag (and no fallback for gzip builds that lack it) is needed.
+*/
+func compressAtomic(src, dst, compressor string, args ...string) (err error) {
+	tmp, err := os.CreateTemp(path.Dir(dst), path.Base(dst)+".tmp-*")
+	if err != nil {
+		return fmt.Errorf("could not create temporary file for %s: %w", dst, err)
+	}
+	tmpName := tmp.Name()
+	defer func() {
+		if err != nil {
+			_ = os.Remove(tmpName)
+		}
+	}()
+
+	proc := exec.Command(compressor, append(args, src)...)
+	proc.Stdout = tmp
+	var stderr bytes.Buffer
+	proc.Stderr = &stderr
+
+	runErr := proc.Run()
+	if closeErr := tmp.Close(); closeErr != nil && runErr == nil {
+		runErr = closeErr
+	}
+	if runErr != nil {
+		err = fmt.Errorf("%s failed to compress %s: %w: %s",
+			compressor, src, runErr, strings.TrimSpace(stderr.String()))
+		return err
+	}
+	if stderr.Len() > 0 {
+		wwlog.Debug("%s: %s", compressor, strings.TrimSpace(stderr.String()))
+	}
+
+	// CreateTemp makes the file 0600; the provisioned images are served by
+	// warewulfd and must stay world-readable like the rest of the store.
+	if err = os.Chmod(tmpName, 0o644); err != nil {
+		return fmt.Errorf("could not set mode on %s: %w", tmpName, err)
+	}
+
+	if err = os.Rename(tmpName, dst); err != nil {
+		return fmt.Errorf("could not move compressed image into place: %s: %w", dst, err)
+	}
+
+	wwlog.Verbose("Successfully compressed image file: %s", dst)
+	return nil
+}
+
+/*
+******************************************************************************
+
+	Compress a file using zstd. Output is file+".zst" (kept alongside source).
+*/
+func FileZstd(
+	file string,
+) (err error) {
+	compressor, err := exec.LookPath("zstd")
+	if err != nil {
+		return fmt.Errorf("zstd is not installed but image compression is configured for zstd; install the zstd package on the warewulf server: %w", err)
+	}
+
+	wwlog.Verbose("Using compressor program: %s", compressor)
+
+	// -T0 uses all available cores. Level 3 is the default and gives a good
+	// speed/ratio tradeoff; explicit here so behavior doesn't drift across
+	// zstd releases.
+	return compressAtomic(file, file+".zst", compressor,
+		"-T0", "-3", "--quiet", "--stdout")
+}
+
+/*
+******************************************************************************
+
+	CompressImage compresses `file` using the named algorithm ("gzip" or
+	"zstd"). It returns the suffix that was appended (".gz" or ".zst") so
+	callers can construct the resulting file path. Unknown formats fall back
+	to gzip for backward compatibility.
+*/
+func CompressImage(file, format string) (suffix string, err error) {
+	switch format {
+	case "zstd":
+		return ".zst", FileZstd(file)
+	case "gzip", "":
+		return ".gz", FileGz(file)
+	default:
+		wwlog.Warn("unknown image compression %q; falling back to gzip", format)
+		return ".gz", FileGz(file)
+	}
+}
+
+/*
+******************************************************************************
+
 	Compress a file using gzip or pigz
 */
 func FileGz(
 	file string,
 ) (err error) {
 	file_gz := file + ".gz"
-
-	if IsFile(file_gz) {
-		err := os.Remove(file_gz)
-		if err != nil {
-			return fmt.Errorf("could not remove existing file: %s: %w", file_gz, err)
-		}
-	}
 
 	compressor, err := exec.LookPath("pigz")
 	if err != nil {
@@ -461,71 +565,19 @@ func FileGz(
 
 	wwlog.Verbose("Using compressor program: %s", compressor)
 
-	proc := exec.Command(
-		compressor,
-		"--keep",
-		file)
-
-	out, err := proc.CombinedOutput()
-	if len(out) > 0 {
-		outStr := string(out[:])
-		if err != nil && strings.HasSuffix(compressor, "gzip") && strings.Contains(outStr, "unrecognized option") {
-			var gzippedFile *os.File
-			var gzipStderr io.ReadCloser
-
-			/* Older version of gzip, try it another way: */
-			wwlog.Verbose("%s does not recognize the --keep flag, trying redirected stdout", compressor)
-
-			/* Open the output file for writing: */
-			gzippedFile, err = os.Create(file_gz)
-			if err != nil {
-				return fmt.Errorf("unable to open compressed image file for writing: %s: %w", file_gz, err)
-			}
-
-			/* We'll execute gzip with output to stdout and attach stdout to the compressed file we just
-			   created:
-			*/
-			proc = exec.Command(
-				compressor,
-				"--stdout",
-				file)
-			proc.Stdout = gzippedFile
-			gzipStderr, err = proc.StderrPipe()
-			if err != nil {
-				return fmt.Errorf("unable to open stderr pipe for compression program: %s: %w", compressor, err)
-			}
-
-			/* Execute the command: */
-			err = proc.Start()
-			if err != nil {
-				_ = proc.Wait()
-				_ = gzippedFile.Close()
-				_ = os.Remove(file_gz)
-				err = fmt.Errorf("unable to successfully execute compression program: %s: %w", compressor, err)
-			} else {
-				err = proc.Wait()
-				if cerr := gzippedFile.Close(); cerr != nil {
-					wwlog.Warn("failed to close compressed image file %s: %s", file_gz, cerr)
-				}
-				if err != nil {
-					_ = os.Remove(file_gz)
-					err = fmt.Errorf("unable to successfully create compressed image file: %s: %w", file_gz, err)
-				} else {
-					wwlog.Verbose("Successfully compressed image file: %s", file_gz)
-				}
-			}
-			out, _ = io.ReadAll(gzipStderr)
-		}
-		wwlog.Debug(string(out))
-	}
-
-	return err
+	// --stdout is understood by every gzip and pigz release, which is why no
+	// --keep fallback is needed here any more: the source file is left alone
+	// because we never ask the compressor to replace it.
+	return compressAtomic(file, file_gz, compressor, "--stdout")
 }
 
 /*
 ******************************************************************************
 
-	Create an archive using cpio
+	Create an archive using cpio (gzip-compressed). Equivalent to
+	BuildFsImageCompress with compression="gzip", kept as a stable signature
+	for callers that don't need to pick a compression algorithm (e.g. overlay
+	images, which remain gzip-only at the time of writing).
 */
 func BuildFsImage(
 	name string,
@@ -534,6 +586,27 @@ func BuildFsImage(
 	include []string,
 	ignore []string,
 	ignore_xdev bool,
+	format string,
+	cpio_args ...string,
+) (err error) {
+	return BuildFsImageCompress(name, rootfsPath, imagePath, include, ignore, ignore_xdev, "gzip", format, cpio_args...)
+}
+
+/*
+******************************************************************************
+
+	Create an archive using cpio and compress the result with the named
+	algorithm ("gzip" or "zstd"). The compressed file is written next to
+	`imagePath` with a `.gz` or `.zst` suffix.
+*/
+func BuildFsImageCompress(
+	name string,
+	rootfsPath string,
+	imagePath string,
+	include []string,
+	ignore []string,
+	ignore_xdev bool,
+	compression string,
 	format string,
 	cpio_args ...string,
 ) (err error) {
@@ -552,10 +625,29 @@ func BuildFsImage(
 		return fmt.Errorf("failed discovering files for %s: %s: %w", name, rootfsPath, err)
 	}
 
+	// The cpio archive is staged under a unique name rather than at imagePath
+	// itself. imagePath is a fixed, shared location (e.g. the provision store's
+	// .../n0004/__SYSTEM__.img), and more than one builder can be working on it
+	// at once — the wwctl CLI and warewulfd's on-demand rebuild. Sharing the
+	// staging path meant whichever builder finished first deleted the archive
+	// out from under the other's compressor. Staging privately means concurrent
+	// builders are independent all the way to the final rename.
+	stage, err := os.CreateTemp(path.Dir(imagePath), path.Base(imagePath)+".stage-*")
+	if err != nil {
+		return fmt.Errorf("failed to create staging file for %s: %s: %w", name, imagePath, err)
+	}
+	stagePath := stage.Name()
+	_ = stage.Close()
+	defer func() {
+		if rerr := os.Remove(stagePath); rerr != nil && !os.IsNotExist(rerr) {
+			wwlog.Warn("could not remove staged image for %s: %s: %s", name, stagePath, rerr)
+		}
+	}()
+
 	err = CpioCreate(
 		rootfsPath,
 		files,
-		imagePath,
+		stagePath,
 		format,
 		cpio_args...)
 	if err != nil {
@@ -564,12 +656,30 @@ func BuildFsImage(
 
 	wwlog.Info("Created image for %s: %s", name, imagePath)
 
-	err = FileGz(imagePath)
+	suffix, err := CompressImage(stagePath, compression)
 	if err != nil {
-		return fmt.Errorf("failed to compress image for %s: %s: %w", name, imagePath+".gz", err)
+		return fmt.Errorf("failed to compress image for %s: %s: %w", name, imagePath+suffix, err)
 	}
 
-	wwlog.Info("Compressed image for %s: %s", name, imagePath+".gz")
+	// Both the compressor's output and the final destination live in the same
+	// directory, so this rename is atomic: warewulfd serves either the previous
+	// complete image or the new one, never a partially written file.
+	if err := os.Rename(stagePath+suffix, imagePath+suffix); err != nil {
+		_ = os.Remove(stagePath + suffix)
+		return fmt.Errorf("failed to publish image for %s: %s: %w", name, imagePath+suffix, err)
+	}
+
+	wwlog.Info("Compressed image for %s: %s", name, imagePath+suffix)
+
+	// Only the compressed file is served for provisioning; the uncompressed cpio
+	// archive was just the compressor's input, and the deferred cleanup above
+	// removes it. Any uncompressed image left at imagePath by an older Warewulf
+	// is stale from this point on, so drop it rather than serving it later.
+	if IsFile(imagePath) {
+		if err := os.Remove(imagePath); err != nil {
+			wwlog.Warn("could not remove uncompressed image for %s: %s: %s", name, imagePath, err)
+		}
+	}
 
 	return nil
 }

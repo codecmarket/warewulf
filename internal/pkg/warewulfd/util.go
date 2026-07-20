@@ -44,12 +44,33 @@ func sendFile(
 	return nil
 }
 
+// builtOverlayImage returns the path of the published overlay image for the
+// given uncompressed image name, or "" if it has not been built.
+//
+// A build publishes only the compressed image; the uncompressed cpio archive is
+// staging and is removed. Staleness and existence must therefore be judged from
+// the compressed file. Testing the uncompressed name instead makes every
+// request look like an unbuilt overlay, which rebuilds the overlay on every
+// single provision request no matter how autobuild is configured.
+func builtOverlayImage(imagePath string) string {
+	if imagePath == "" {
+		return ""
+	}
+	for _, candidate := range []string{imagePath + ".gz", imagePath + ".zst", imagePath} {
+		if util.IsFile(candidate) {
+			return candidate
+		}
+	}
+	return ""
+}
+
 func getOverlayFile(n node.Node, context string, autobuild bool) (stage_file string, err error) {
 	stage_file = overlay.Image(n.Id(), context, nil)
-	build := !util.IsFile(stage_file)
+	builtImage := builtOverlayImage(stage_file)
+	build := builtImage == ""
 	wwlog.Verbose("stage file: %s", stage_file)
 	if !build && autobuild {
-		build = util.PathIsNewer(stage_file, config.Get().Paths.NodesConf())
+		build = util.PathIsNewer(builtImage, config.Get().Paths.NodesConf())
 	}
 
 	if build {

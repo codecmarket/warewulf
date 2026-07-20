@@ -42,6 +42,26 @@ func getNodes() usecase.Interactor {
 	return u
 }
 
+// builtOverlayMTime reports when a node's overlay image was last built, or nil
+// if it has not been built.
+//
+// imagePath names the uncompressed cpio archive, but a build only publishes the
+// compressed image — the archive is staging and is removed. The uncompressed
+// path is still checked as a fallback so that provision stores written by an
+// older Warewulf continue to report an mtime.
+func builtOverlayMTime(imagePath string) *time.Time {
+	if imagePath == "" {
+		return nil
+	}
+	for _, candidate := range []string{imagePath + ".gz", imagePath + ".zst", imagePath} {
+		if stat, err := os.Stat(candidate); err == nil {
+			mtime := stat.ModTime()
+			return &mtime
+		}
+	}
+	return nil
+}
+
 func getNodeOverlayInfo() usecase.Interactor {
 	type getOverlaysInput struct {
 		ID string `path:"id" description:"ID of node to retrieve overlays for"`
@@ -70,16 +90,12 @@ func getNodeOverlayInfo() usecase.Interactor {
 						Overlays: node_.RuntimeOverlay,
 					},
 				}
-				sysImagePath := overlay.Image(input.ID, "system", node_.SystemOverlay)
-				if sysImageStat, err := os.Stat(sysImagePath); err == nil {
-					mtime := sysImageStat.ModTime()
-					out.SystemOverlay.MTime = &mtime
+				if mtime := builtOverlayMTime(overlay.Image(input.ID, "system", node_.SystemOverlay)); mtime != nil {
+					out.SystemOverlay.MTime = mtime
 				}
 
-				runtimeImagePath := overlay.Image(input.ID, "runtime", node_.RuntimeOverlay)
-				if runtimeImageStat, err := os.Stat(runtimeImagePath); err == nil {
-					mtime := runtimeImageStat.ModTime()
-					out.RuntimeOverlay.MTime = &mtime
+				if mtime := builtOverlayMTime(overlay.Image(input.ID, "runtime", node_.RuntimeOverlay)); mtime != nil {
+					out.RuntimeOverlay.MTime = mtime
 				}
 				*output = out
 				return nil

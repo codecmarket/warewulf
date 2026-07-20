@@ -85,16 +85,25 @@ func IsWriteAble(name string) bool {
 	return !util.IsFile(filepath.Join(SourceDir(name), "readonly"))
 }
 
+// ImageSize returns the size of the uncompressed image, falling back to the
+// compressed image's size if the uncompressed .img no longer exists (it is
+// removed after a successful build; see BuildFsImageCompress).
 func ImageSize(name string) int {
 	if img, err := os.Stat(ImageFile(name)); err == nil {
+		return int(img.Size())
+	} else if img, err := os.Stat(CompressedImageFile(name)); err == nil {
 		return int(img.Size())
 	} else {
 		return 0
 	}
 }
 
+// ImageModTime returns the uncompressed image's modification time, falling
+// back to the compressed image's, for the same reason as ImageSize.
 func ImageModTime(name string) time.Time {
 	if img, err := os.Stat(ImageFile(name)); err == nil {
+		return img.ModTime()
+	} else if img, err := os.Stat(CompressedImageFile(name)); err == nil {
 		return img.ModTime()
 	} else {
 		return time.Time{}

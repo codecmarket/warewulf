@@ -2,7 +2,8 @@
 Debian Quickstart
 =================
 
-Deploying Warewulf for Debian 12.
+Deploying Warewulf for Debian 13 (trixie). Debian 12 (bookworm) is also
+supported; package names and service names are unchanged between the two.
 
 Install the basic services
 ==========================
@@ -13,10 +14,16 @@ Install the basic services
 
 .. note::
 
-   If you get an error message concerning *isc-dhcp-server.service* you
-   probably need to configure the network interface that isc-dhcp-server
-   will listen to. Run ``sudo dpkg-reconfigure isc-dhcp-server`` and enter
-   the name of your cluster's private network interface (e.g. enp2s0). After that, you might also need to run ``sudo systemctl enable isc-dhcp-server``.
+   ``isc-dhcp-server`` will fail to start until you tell it which interface
+   to listen on. Edit ``/etc/default/isc-dhcp-server`` and set the
+   ``INTERFACESv4=`` variable to your cluster's private network interface,
+   for example::
+
+      INTERFACESv4="enp2s0"
+
+   Then ``sudo systemctl enable isc-dhcp-server``. (Running
+   ``sudo dpkg-reconfigure isc-dhcp-server`` is an interactive shortcut for
+   the same edit.)
 
 Install Warewulf and dependencies
 =================================
@@ -25,7 +32,7 @@ Install Warewulf and dependencies
 
    sudo apt install build-essential curl unzip
 
-   sudo apt install git golang libnfs-utils libgpgme-dev libassuan-dev
+   sudo apt install git golang nfs-common libgpgme-dev libassuan-dev
 
    mkdir ~/git
    cd ~/git
@@ -39,6 +46,12 @@ Configure firewalld
 
 Restart firewalld to register the added service file, add the service
 to the default zone, and reload.
+
+.. note::
+
+   This guide uses firewalld for consistency with the rest of Warewulf's
+   documentation. If you use ``ufw`` or ``nftables`` directly instead, open
+   ports for warewulf (TCP 9873), DHCP, NFS, and TFTP as appropriate.
 
 .. code-block:: bash
 
@@ -57,33 +70,38 @@ set the appropriate configuration parameters. Here are some of the
 defaults for reference assuming that ``192.168.200.1`` is the IP
 address of your cluster's private network interface:
 
+.. note::
+
+   The ``warewulf.conf`` shipped on Debian already sets the Debian-correct
+   systemd unit names (``isc-dhcp-server``, ``tftpd-hpa``) and tftpd-hpa
+   directory (``/srv/tftp``), so you don't need to override them here. The
+   example below shows only the fields you typically *do* customize for
+   your network.
+
 .. code-block:: yaml
 
-	ipaddr: 192.168.200.1
-	netmask: 255.255.255.0
-	network: 192.168.200.0
-	warewulf:
-	  port: 9873
-	  secure: false
-	  update interval: 60
-	  autobuild overlays: true
-	  host overlay: true
-	dhcp:
-	  enabled: true
-	  range start: 192.168.200.50
-	  range end: 192.168.200.99
-	  systemd name: isc-dhcp-server
-	tftp:
-	  enabled: true
-	  systemd name: tftpd-hpa
-	nfs:
-	  enabled: true
-	  export paths:
-	  - path: /home
-		export options: rw,sync
-	  - path: /opt
-		export options: ro,sync,no_root_squash
-	  systemd name: nfs-server
+   ipaddr: 192.168.200.1
+   netmask: 255.255.255.0
+   network: 192.168.200.0
+   warewulf:
+     port: 9873
+     secure: false
+     update interval: 60
+     autobuild overlays: true
+     host overlay: true
+   dhcp:
+     enabled: true
+     range start: 192.168.200.50
+     range end: 192.168.200.99
+   tftp:
+     enabled: true
+   nfs:
+     enabled: true
+     export paths:
+     - path: /home
+       export options: rw,sync
+     - path: /opt
+       export options: ro,sync,no_root_squash
 
 .. note::
 
@@ -111,13 +129,29 @@ with the following command. Running ``wwctl configure`` individually
 
    sudo wwctl configure --all
 
-.. note::
+Verify TFTP iPXE binaries
+=========================
 
-   If you just installed the system fresh and have SELinux enforcing,
-   you may need to reboot the system at this stage to properly set the
-   contexts of the TFTP contents. After rebooting, you might also need
-   to run ``$ sudo restorecon -Rv /var/lib/tftpboot/`` if there are
-   errors with TFTP still.
+``wwctl configure tftp`` (run as part of ``wwctl configure --all``
+above) copies the iPXE binaries named in ``warewulf.conf`` from
+``paths.ipxesource`` (``/usr/lib/ipxe`` on Debian) into the tftpd-hpa
+root (``/srv/tftp/warewulf/``). Confirm both ends of the chain match:
+
+.. code-block:: bash
+
+   # Source binaries shipped by Debian's ipxe package
+   ls /usr/lib/ipxe/ | grep -E 'undionly\.kpxe|snponly\.efi|ipxe-arm64\.efi'
+
+   # Same files now served by tftpd-hpa
+   ls /srv/tftp/warewulf/
+
+If the source files are missing, ``apt install ipxe`` was skipped or
+the package is too old. If ``/srv/tftp/warewulf/`` is empty, ``wwctl
+configure tftp`` could not find the iPXE filenames named in
+``warewulf.conf``. The default ``warewulf.conf`` on Debian uses
+``undionly.kpxe`` (BIOS), ``snponly.efi`` (UEFI x86_64), and
+``ipxe-arm64.efi`` (UEFI aarch64), all of which Debian ships in the
+``ipxe`` package from ``trixie`` (1.21.1+) onward.
 
 Pull and build the image
 ========================

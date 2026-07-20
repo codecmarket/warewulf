@@ -68,7 +68,9 @@ func buildTemplateVars(conf *warewulfconf.WarewulfYaml, rinfo parsedRequest, rem
 		KernelVersion: kernelVersion,
 		Root:          remoteNode.Root,
 		NetDevs:       remoteNode.NetDevs,
-		Tags:          remoteNode.Tags}
+		Tags:          remoteNode.Tags,
+		ImageCompress: conf.Warewulf.ImageCompressParam(),
+	}
 }
 
 // sendResponse handles the common response logic for provision handlers.
@@ -76,6 +78,30 @@ func buildTemplateVars(conf *warewulfconf.WarewulfYaml, rinfo parsedRequest, rem
 // sends stageFile as a raw file (with optional .gz compression).
 func sendResponse(w http.ResponseWriter, req *http.Request, stageFile string, tmplData *templateVars, ctx *requestContext) {
 	wwlog.Serv("stage_file '%s'", stageFile)
+
+	// Resolve the compressed variant BEFORE testing whether the file exists.
+	//
+	// stageFile names the uncompressed image, but a build only publishes the
+	// compressed one — the uncompressed archive is staging and is removed. So
+	// gating existence on the uncompressed name 404s every request for an image
+	// that is present and perfectly servable, which strands any node that
+	// reboots: it fetches its kernel and image, then fails at the system-overlay
+	// stage and PXE-loops forever.
+	if tmplData == nil && stageFile != "" {
+		switch ctx.rinfo.compress {
+		case "":
+			// uncompressed; serve the file as-is
+		case "gz":
+			stageFile += ".gz"
+		case "zst":
+			stageFile += ".zst"
+		default:
+			wwlog.Error("unsupported %s compressed version of file %s",
+				ctx.rinfo.compress, stageFile)
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+	}
 
 	if util.IsFile(stageFile) {
 
@@ -118,21 +144,8 @@ func sendResponse(w http.ResponseWriter, req *http.Request, stageFile string, tm
 			wwlog.Info("send %s -> %s", stageFile, ctx.remoteNode.Id())
 
 		} else {
-			if ctx.rinfo.compress == "gz" {
-				stageFile += ".gz"
-
-				if !util.IsFile(stageFile) {
-					wwlog.Error("unprepared for compressed version of file %s",
-						stageFile)
-					w.WriteHeader(http.StatusNotFound)
-					return
-				}
-			} else if ctx.rinfo.compress != "" {
-				wwlog.Error("unsupported %s compressed version of file %s",
-					ctx.rinfo.compress, stageFile)
-				w.WriteHeader(http.StatusNotFound)
-			}
-
+			// stageFile already carries the .gz/.zst suffix, and the guard above
+			// confirmed it exists.
 			err := sendFile(w, req, stageFile, ctx.remoteNode.Id())
 			if err != nil {
 				wwlog.ErrorExc(err, "")

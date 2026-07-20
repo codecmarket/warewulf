@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"path"
 
+	warewulfconf "github.com/warewulf/warewulf/internal/pkg/config"
 	"github.com/warewulf/warewulf/internal/pkg/util"
 	"github.com/warewulf/warewulf/internal/pkg/wwlog"
 )
@@ -36,7 +37,13 @@ func Build(name string, buildForce bool) error {
 		}
 	}
 
-	err := util.BuildFsImage(
+	// Per-image (cpio rootfs) compression is configurable via
+	// warewulf.image_compression (gzip|zstd). Overlay images remain gzip
+	// in this release; they're small and the iPXE imgextract boot path
+	// only understands gzip.
+	compression := warewulfconf.Get().Warewulf.ImageCompression()
+
+	err := util.BuildFsImageCompress(
 		"Image "+name,
 		rootfsPath,
 		imagePath,
@@ -44,6 +51,7 @@ func Build(name string, buildForce bool) error {
 		ignore,
 		// ignore cross-device files
 		true,
+		compression,
 		"newc")
 
 	return err

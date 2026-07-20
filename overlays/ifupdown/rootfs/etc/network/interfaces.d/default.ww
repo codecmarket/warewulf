@@ -7,6 +7,10 @@ auto {{ $netdev.Device }}
 allow-hotplug {{ $netdev.Device }}
 {{- if $netdev.Ipaddr }}
 iface {{ $netdev.Device }} inet static
+  {{- if eq (lower $netdev.Type) "vlan" }}
+  pre-up ip link add link {{ index (splitList "." $netdev.Device) 0 }} name {{ $netdev.Device }} type vlan id {{ index (splitList "." $netdev.Device) 1 }} 2>/dev/null || true
+  post-down ip link delete {{ $netdev.Device }} 2>/dev/null || true
+  {{- end }}
   address {{ $netdev.Ipaddr }}
   netmask {{ $netdev.Netmask }}
   {{ if $netdev.Gateway }}gateway {{ $netdev.Gateway }}{{ end }}

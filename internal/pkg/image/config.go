@@ -32,6 +32,8 @@ func ImageFile(name string) string {
 	return path.Join(ImageParentDir(), name+".img")
 }
 
+// CompressedImageFile returns the on-disk path for the compressed image,
+// honoring the warewulf.image_compression config (".gz" or ".zst").
 func CompressedImageFile(name string) string {
-	return ImageFile(name) + ".gz"
+	return ImageFile(name) + warewulfconf.Get().Warewulf.ImageSuffix()
 }

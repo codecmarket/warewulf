@@ -276,9 +276,7 @@ nodes:
         - "kernel-args"
 `,
 		initFiles: []string{
-			"/srv/warewulf/overlays/n1/__SYSTEM__.img",
 			"/srv/warewulf/overlays/n1/__SYSTEM__.img.gz",
-			"/srv/warewulf/overlays/n1/__RUNTIME__.img",
 			"/srv/warewulf/overlays/n1/__RUNTIME__.img.gz",
 		},
 		request: func(serverURL string) (*http.Request, error) {
@@ -361,13 +359,9 @@ nodes:
 		},
 		response: `["n1", "n2"]`,
 		resultFiles: []string{
-			"/srv/warewulf/overlays/n1/__SYSTEM__.img",
 			"/srv/warewulf/overlays/n1/__SYSTEM__.img.gz",
-			"/srv/warewulf/overlays/n1/__RUNTIME__.img",
 			"/srv/warewulf/overlays/n1/__RUNTIME__.img.gz",
-			"/srv/warewulf/overlays/n2/__SYSTEM__.img",
 			"/srv/warewulf/overlays/n2/__SYSTEM__.img.gz",
-			"/srv/warewulf/overlays/n2/__RUNTIME__.img",
 			"/srv/warewulf/overlays/n2/__RUNTIME__.img.gz",
 		},
 	},
@@ -395,9 +389,7 @@ nodes:
 		},
 		response: `"n1"`,
 		resultFiles: []string{
-			"/srv/warewulf/overlays/n1/__SYSTEM__.img",
 			"/srv/warewulf/overlays/n1/__SYSTEM__.img.gz",
-			"/srv/warewulf/overlays/n1/__RUNTIME__.img",
 			"/srv/warewulf/overlays/n1/__RUNTIME__.img.gz",
 		},
 	},

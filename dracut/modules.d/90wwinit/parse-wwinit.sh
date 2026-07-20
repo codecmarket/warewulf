@@ -9,6 +9,10 @@ wwinit|wwinit:*)
 
     export wwinit_server="$(getarg wwinit.server)"
     export wwinit_uri="$(getarg wwinit.uri)"
+    # Image compression: "gz" (default) or "zst". Mirrors the server's
+    # warewulf.image_compression setting and is set by the iPXE template.
+    export wwinit_compress="$(getarg wwinit.compress)"
+    [ -z "${wwinit_compress}" ] && export wwinit_compress=gz
     if [ -n "${wwinit_server}" ] || [ -n "${wwinit_uri}" ]; then
         info "warewulf: Found root=${root} and wwinit.server=${wwinit_server} wwinit.uri=${wwinit_uri}. Will boot from Warewulf."
         rootok=1

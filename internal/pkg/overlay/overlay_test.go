@@ -1,6 +1,7 @@
 package overlay
 
 import (
+	"compress/gzip"
 	"fmt"
 	"io"
 	"os"
@@ -578,8 +579,11 @@ func Test_BuildOverlay(t *testing.T) {
 			err := BuildOverlay(nodeInfo, []node.Node{nodeInfo}, tt.context, tt.overlays)
 			assert.NoError(t, err)
 			if tt.image != "" {
-				image := env.GetPath(path.Join("srv/warewulf/overlays", tt.image))
+				// A build publishes only the compressed image; the uncompressed
+				// cpio is staging and must not be left behind.
+				image := env.GetPath(path.Join("srv/warewulf/overlays", tt.image)) + ".gz"
 				assert.FileExists(t, image)
+				assert.NoFileExists(t, env.GetPath(path.Join("srv/warewulf/overlays", tt.image)))
 				sort.Strings(tt.contents)
 				headers, err := readCpio(image)
 				assert.NoError(t, err)
@@ -982,6 +986,10 @@ func dirIsEmpty(t *testing.T, name string) bool {
 	return false
 }
 
+// readCpio reads a cpio archive, transparently decompressing it when the name
+// ends in ".gz". Overlay builds only leave the compressed image behind — the
+// uncompressed archive is staged under a temporary name and removed — so tests
+// read the same artifact warewulfd actually serves.
 func readCpio(name string) (headers map[string]*cpio.Header, err error) {
 	f, err := os.Open(name)
 	if err != nil {
@@ -989,7 +997,17 @@ func readCpio(name string) (headers map[string]*cpio.Header, err error) {
 	}
 	defer func() { _ = f.Close() }()
 
-	reader := cpio.NewReader(f)
+	var r io.Reader = f
+	if path.Ext(name) == ".gz" {
+		gz, gzErr := gzip.NewReader(f)
+		if gzErr != nil {
+			return headers, gzErr
+		}
+		defer func() { _ = gz.Close() }()
+		r = gz
+	}
+
+	reader := cpio.NewReader(r)
 	headers = make(map[string]*cpio.Header)
 	for {
 		header, err := reader.Next()

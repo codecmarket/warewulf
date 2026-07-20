@@ -14,7 +14,11 @@ depends() {
 }
 
 install() {
-    inst_multiple cpio curl dmidecode
+    # zstd is required when the server's warewulf.image_compression is set
+    # to zstd. Tracking it via inst_optional would be ideal but isn't
+    # available in older dracut; inst_multiple will fail loudly if zstd
+    # really is missing from the image, which is the right signal.
+    inst_multiple cpio curl dmidecode zstd
     inst_hook cmdline 30 "$moddir/parse-wwinit.sh"
     inst_hook pre-mount 30 "$moddir/load-wwinit.sh"
     if dracut_module_included "network-manager" && dracut_module_included "systemd"

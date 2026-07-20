@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"syscall"
 	"text/template"
 	"text/template/parse"
 
@@ -862,6 +863,39 @@ func FindOverlays() (overlayList []string) {
 /*
 Build the given overlays for a node and create an image for them
 */
+// lockOverlayImage takes an exclusive advisory lock covering a single overlay
+// image, and returns the function that releases it.
+//
+// The lock is held on a sidecar "<image>.lock" file rather than on the image
+// itself, so that locking never creates or truncates something warewulfd might
+// be serving. It is an flock, so it is released automatically if the holding
+// process dies — a stale lock file left behind by a killed build does not
+// wedge later builds.
+func lockOverlayImage(overlayImage string) (unlock func(), err error) {
+	lockPath := overlayImage + ".lock"
+
+	lockFile, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, fmt.Errorf("could not open lock file %s: %w", lockPath, err)
+	}
+
+	wwlog.Debug("Waiting for overlay image lock: %s", lockPath)
+	if err := syscall.Flock(int(lockFile.Fd()), syscall.LOCK_EX); err != nil {
+		_ = lockFile.Close()
+		return nil, fmt.Errorf("could not lock %s: %w", lockPath, err)
+	}
+	wwlog.Debug("Acquired overlay image lock: %s", lockPath)
+
+	return func() {
+		if err := syscall.Flock(int(lockFile.Fd()), syscall.LOCK_UN); err != nil {
+			wwlog.Warn("failed to unlock %s: %s", lockPath, err)
+		}
+		if err := lockFile.Close(); err != nil {
+			wwlog.Warn("failed to close lock file %s: %s", lockPath, err)
+		}
+	}, nil
+}
+
 func BuildOverlay(nodeConf node.Node, allNodes []node.Node, context string, overlayNames []string) error {
 	if len(overlayNames) == 0 && context == "" {
 		return nil
@@ -875,6 +909,12 @@ func BuildOverlay(nodeConf node.Node, allNodes []node.Node, context string, over
 		name = fmt.Sprintf("%s overlay/%v", nodeConf.Id(), overlayNames)
 	}
 	overlayImage := Image(nodeConf.Id(), context, overlayNames)
+	if overlayImage == "" {
+		// Image() rejected the request (e.g. an invalid overlay name) and has
+		// already logged why. Continuing would resolve every path below
+		// relative to the working directory instead of the overlay store.
+		return fmt.Errorf("could not determine overlay image path for %s", name)
+	}
 	overlayImageDir := path.Dir(overlayImage)
 
 	err := os.MkdirAll(overlayImageDir, 0o750)
@@ -883,6 +923,19 @@ func BuildOverlay(nodeConf node.Node, allNodes []node.Node, context string, over
 	}
 
 	wwlog.Debug("Created directory for %s: %s", name, overlayImageDir)
+
+	// Serialize builders of this particular overlay image. Both the wwctl CLI
+	// and warewulfd reach this function, and warewulfd rebuilds on demand every
+	// time a node's wwclient polls a stale overlay — so a `wwctl overlay build`
+	// during a rollout routinely overlaps the daemon rebuilding the same node.
+	// The build is now safe under concurrency regardless, but doing it twice at
+	// once wastes a lot of cpio and compression on a controller that is already
+	// the bottleneck during a fleet-wide rebuild.
+	unlock, err := lockOverlayImage(overlayImage)
+	if err != nil {
+		return fmt.Errorf("failed to lock %s: %w", name, err)
+	}
+	defer unlock()
 
 	buildDir, err := os.MkdirTemp(os.TempDir(), ".wwctl-overlay-")
 	if err != nil {

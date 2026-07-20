@@ -44,6 +44,11 @@ set next imgextract_continue
 goto metadata
 :imgextract_continue
 echo
+{{- if eq .ImageCompress "zst" }}
+echo NOTE: server image compression is zstd; iPXE imgextract cannot decode zstd.
+echo Falling back to the initrd boot method.
+goto error_use_initrd
+{{- end }}
 echo Downloading compressed image with imgextract...
 imgextract --name image ${base}/image/${hwaddr}?${params}&compress=gz || goto error_use_initrd
 echo Downloading compressed system overlay image with imgextract...
@@ -64,7 +69,7 @@ goto metadata
 :initrd_continue
 echo
 echo Downloading compressed image with initrd...
-initrd --name image ${base}/image/${hwaddr}?${params}&compress=gz || goto error_reboot
+initrd --name image ${base}/image/${hwaddr}?${params}&compress={{.ImageCompress}} || goto error_reboot
 echo Downloading compressed system overlay with initrd...
 initrd --name system ${base}/system/${hwaddr}?${params}&compress=gz || goto error_reboot
 {{- if not (eq .TLS true) }}
@@ -96,7 +101,7 @@ echo
 echo Downloading dracut initramfs...
 initrd --name initramfs ${base}/initramfs/${hwaddr}?${params} || goto error_reboot
 set dracut_net rd.neednet=1 {{range $devname, $netdev := .NetDevs}}{{if and $netdev.Hwaddr $netdev.Device}} ifname={{$netdev.Device}}:{{$netdev.Hwaddr}} ip={{$netdev.Device}}:dhcp {{end}}{{end}}
-set dracut_wwinit root=wwinit:{{default "tmpfs" .Root}} wwinit.server=${base} wwinit.uri=${base}/provision/${hwaddr} init=/warewulf/run-init
+set dracut_wwinit root=wwinit:{{default "tmpfs" .Root}} wwinit.server=${base} wwinit.uri=${base}/provision/${hwaddr} wwinit.compress={{.ImageCompress}} init=/warewulf/run-init
 goto boot_two_stage_dracut
 
 :dracut_static
@@ -107,7 +112,7 @@ echo
 echo Downloading dracut initramfs...
 initrd --name initramfs ${base}/initramfs/${hwaddr}?${params} || goto error_reboot
 set dracut_net rd.neednet=1 {{range $devname, $netdev := .NetDevs}}{{if and $netdev.Hwaddr $netdev.Device}} ifname={{$netdev.Device}}:{{$netdev.Hwaddr}} ip={{$netdev.Ipaddr}}::{{$netdev.Gateway}}:{{$netdev.Netmask}}::{{$netdev.Device}}:on {{end}}{{end}}
-set dracut_wwinit root=wwinit:{{default "tmpfs" .Root}} wwinit.server=${base} wwinit.uri=${base}/provision/${hwaddr} init=/warewulf/run-init
+set dracut_wwinit root=wwinit:{{default "tmpfs" .Root}} wwinit.server=${base} wwinit.uri=${base}/provision/${hwaddr} wwinit.compress={{.ImageCompress}} init=/warewulf/run-init
 goto boot_two_stage_dracut
 
 :boot_single_stage

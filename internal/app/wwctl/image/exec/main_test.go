@@ -95,7 +95,8 @@ func Test_Exec(t *testing.T) {
 			assert.NotEmpty(t, out.String())
 			assert.Contains(t, out.String(), tt.stdout)
 			if tt.build {
-				assert.FileExists(t, env.GetPath("/srv/warewulf/images/test.img"))
+				// Only the compressed image is published; the cpio archive is staging.
+				assert.NoFileExists(t, env.GetPath("/srv/warewulf/images/test.img"))
 				assert.FileExists(t, env.GetPath("/srv/warewulf/images/test.img.gz"))
 			} else {
 				assert.NoFileExists(t, env.GetPath("/srv/warewulf/images/test.img"))

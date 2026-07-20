@@ -52,6 +52,7 @@ type WarewulfConf struct {
 	EnableHostOverlayP *bool  `yaml:"host overlay,omitempty" default:"true"`
 	GrubBootP          *bool  `yaml:"grubboot,omitempty" default:"false"`
 	SystemdName        string `yaml:"systemd name,omitempty"`
+	ImageCompressP     string `yaml:"image compression,omitempty" default:"gzip"`
 }
 
 func (conf WarewulfConf) Secure() bool {
@@ -79,6 +80,35 @@ func (conf WarewulfConf) EnableHostOverlay() bool {
 
 func (conf WarewulfConf) GrubBoot() bool {
 	return util.BoolP(conf.GrubBootP)
+}
+
+// ImageCompression returns the configured image compression algorithm.
+// Defaults to "gzip" for backwards compatibility; "zstd" is also supported.
+func (conf WarewulfConf) ImageCompression() string {
+	switch conf.ImageCompressP {
+	case "zstd":
+		return "zstd"
+	default:
+		return "gzip"
+	}
+}
+
+// ImageSuffix returns the on-disk filename suffix matching ImageCompression,
+// e.g. ".gz" or ".zst". Includes the leading dot.
+func (conf WarewulfConf) ImageSuffix() string {
+	if conf.ImageCompression() == "zstd" {
+		return ".zst"
+	}
+	return ".gz"
+}
+
+// ImageCompressParam returns the value used in the `compress=` query
+// parameter the iPXE/dracut/wwclient stages send to warewulfd: "gz" or "zst".
+func (conf WarewulfConf) ImageCompressParam() string {
+	if conf.ImageCompression() == "zstd" {
+		return "zst"
+	}
+	return "gz"
 }
 
 func (paths BuildConfig) NodesConf() string {

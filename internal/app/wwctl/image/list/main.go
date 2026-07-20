@@ -52,9 +52,9 @@ func CobraRunE(vars *variables) func(cmd *cobra.Command, args []string) (err err
 					if sourceStat, err := os.Stat(image.SourceDir(name)); err == nil {
 						createTime = sourceStat.ModTime()
 					}
-					modTime := time.Unix(0, 0)
-					if imageStat, err := os.Stat(image.ImageFile(name)); err == nil {
-						modTime = imageStat.ModTime()
+					modTime := image.ImageModTime(name)
+					if modTime.IsZero() {
+						modTime = time.Unix(0, 0)
 					}
 					sz := util.ByteToString(int64(image.ImageSize(name)))
 					if vars.compressed {

@@ -1,6 +1,7 @@
 package image
 
 import (
+	"errors"
 	"fmt"
 	"os"
 
@@ -58,21 +59,29 @@ func DeleteSource(name string) error {
 
 /*
 Delete the image of an image
+
+The uncompressed cpio archive (imageFile) is no longer kept alongside its
+compressed form once BuildFsImageCompress finishes, but older images built
+before that change, or images compressed as gzip vs. zstd, may still have
+any combination of imageFile, imageFile+".gz", and imageFile+".zst" on disk.
+Remove whichever of the three actually exist rather than assuming a fixed set.
 */
 func DeleteImage(name string) error {
 	imageFile := ImageFile(name)
-	if util.IsFile(imageFile) {
-		wwlog.Verbose("removing %s for image %s", imageFile, name)
-		errImg := os.Remove(imageFile)
-		wwlog.Verbose("removing %s for image %s", imageFile+".gz", name)
-		errGz := os.Remove(imageFile + ".gz")
-		if errImg != nil {
-			return fmt.Errorf("problem deleting %s for image %s: %s", imageFile, name, errImg)
+	found := false
+	var errs []error
+	for _, f := range []string{imageFile, imageFile + ".gz", imageFile + ".zst"} {
+		if !util.IsFile(f) {
+			continue
 		}
-		if errGz != nil {
-			return fmt.Errorf("problem deleting %s for image %s: %s", imageFile+".gz", name, errGz)
+		found = true
+		wwlog.Verbose("removing %s for image %s", f, name)
+		if err := os.Remove(f); err != nil {
+			errs = append(errs, fmt.Errorf("problem deleting %s for image %s: %w", f, name, err))
 		}
-		return nil
 	}
-	return fmt.Errorf("image %s of image %s doesn't exist", imageFile, name)
+	if !found {
+		return fmt.Errorf("image %s of image %s doesn't exist", imageFile, name)
+	}
+	return errors.Join(errs...)
 }

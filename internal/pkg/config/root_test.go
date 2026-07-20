@@ -19,6 +19,7 @@ warewulf:
   autobuild overlays: true
   grubboot: false
   host overlay: true
+  image compression: gzip
   port: 9873
   secure: true
   tls port: 9874
@@ -65,6 +66,7 @@ warewulf:
   autobuild overlays: true
   grubboot: false
   host overlay: true
+  image compression: gzip
   port: 9873
   secure: true
   tls port: 9874
@@ -113,6 +115,7 @@ warewulf:
   autobuild overlays: true
   grubboot: false
   host overlay: true
+  image compression: gzip
   port: 9873
   secure: true
   tls port: 9874
@@ -158,6 +161,7 @@ warewulf:
   autobuild overlays: true
   grubboot: false
   host overlay: true
+  image compression: gzip
   port: 9873
   secure: true
   tls port: 9874
@@ -203,6 +207,7 @@ warewulf:
   update interval: 60
   autobuild overlays: true
   host overlay: true
+  image compression: gzip
 dhcp:
   enabled: true
   range start: 192.168.200.50
@@ -232,6 +237,7 @@ warewulf:
   autobuild overlays: true
   grubboot: false
   host overlay: true
+  image compression: gzip
   port: 9873
   secure: false
   tls port: 9874

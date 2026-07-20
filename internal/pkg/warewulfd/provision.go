@@ -27,6 +27,10 @@ type templateVars struct {
 	TLS           bool
 	Tags          map[string]string
 	NetDevs       map[string]*node.NetDev
+	// ImageCompress is the "compress=" query value the booting node should
+	// use when fetching the main image — "gz" or "zst". Mirrors the server's
+	// configured warewulf.image_compression. Overlays remain "gz".
+	ImageCompress string
 }
 
 func HandleProvision(w http.ResponseWriter, req *http.Request) {

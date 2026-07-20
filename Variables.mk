@@ -1,7 +1,7 @@
 -include Defaults.mk
 
 # Linux distro (try and set to /etc/os-release ID)
-OS_REL := $(shell sh -c '. /etc/os-release; echo $ID')
+OS_REL := $(shell sh -c '. /etc/os-release; echo $$ID')
 OS ?= $(OS_REL)
 
 ARCH_REL := $(shell uname -p)
@@ -9,6 +9,14 @@ ARCH ?= $(ARCH_REL)
 
 # List of variables to save and replace in files
 VARLIST := OS
+
+# Per-distro warewulf.conf variant used as input to wwctl genconfig in
+# the 'install' target. Matches the OS arms further down for TFTPDIR.
+VARLIST += WW_CONF_VARIANT
+WW_CONF_VARIANT ?= etc/warewulf.conf
+ifneq (,$(filter $(OS),debian ubuntu))
+  WW_CONF_VARIANT = etc/warewulf.conf-debian
+endif
 
 # Project Information
 VARLIST += WAREWULF VERSION RELEASE
@@ -63,7 +71,7 @@ SOSPLUGINS ?= /usr/lib/python3.9/site-packages/sos/report/plugins
 ifeq ($(OS),suse)
   TFTPDIR ?= /srv/tftpboot
 endif
-ifeq ($(OS),ubuntu)
+ifneq (,$(filter $(OS),debian ubuntu))
   TFTPDIR ?= /srv/tftp
 endif
 # Default to Red Hat / Rocky Linux
@@ -82,6 +90,10 @@ WWCLIENTDIR ?= /warewulf
 
 CONFIG := $(shell pwd)
 
+ifneq (,$(filter $(OS),debian ubuntu))
+  IPXESOURCE ?= /usr/lib/ipxe
+endif
+# Default to Red Hat / Rocky Linux
 IPXESOURCE ?= $(PREFIX)/share/ipxe
 
 # helper functions
