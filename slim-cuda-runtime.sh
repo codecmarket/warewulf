@@ -83,7 +83,12 @@ SIM_ERR=$(mktemp)
 # exists to print.
 SIM_RC=0
 SIM_RAW=$(apt-get -s --no-install-recommends purge $(echo "$TO_PURGE" | tr '\n' ' ') 2>"$SIM_ERR") || SIM_RC=$?
-SIM=$(echo "$SIM_RAW" | awk '/^Remv /{print $2}')
+# apt's simulate output labels a purge action "Purg", not "Remv" -- "Remv" is
+# only used for plain `apt-get remove`. This always runs `purge`, so matching
+# only Remv means the gate parses zero lines from every real invocation and
+# aborts unconditionally, even on a perfectly clean plan. Confirmed against a
+# live purge simulation (2026-08-10): apt printed 14 "Purg " lines, 0 "Remv ".
+SIM=$(echo "$SIM_RAW" | awk '/^(Remv|Purg) /{print $2}')
 
 # Fail closed. A gate that cannot see the plan is not a gate -- an earlier run
 # of this script printed "Simulation clean. Will remove 0 package(s)" purely
